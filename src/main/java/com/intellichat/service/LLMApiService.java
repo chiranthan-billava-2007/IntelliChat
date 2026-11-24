@@ -28,7 +28,7 @@ public class LLMApiService implements AIService {
 
     private static final Logger LOGGER = Logger.getLogger(LLMApiService.class.getName());
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(15);
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(45);
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(120);
 
     private final AIProviderConfig config;
     private final HttpClient httpClient;
@@ -54,7 +54,7 @@ public class LLMApiService implements AIService {
 
     @Override
     public String generateResponse(List<ChatMessage> history, ResponseStyle style) throws AIException {
-        if (!isConfigured()) {
+        if (!config.isLocal() && !isConfigured()) {
             throw new AIException(
                     AIException.ErrorType.CONFIGURATION_ERROR,
                     "API key is not configured for provider: " + config.getProviderType().getDisplayName(),
@@ -67,16 +67,20 @@ public class LLMApiService implements AIService {
             throw new AIException(AIException.ErrorType.EMPTY_INPUT, "Cannot send an empty message history.");
         }
 
-        String requestBody = buildRequestBody(history, style);
+        String requestBody = config.getProviderType() == AIProviderConfig.ProviderType.OLLAMA
+                ? buildOllamaRequestBody(history, style)
+                : buildRequestBody(history, style);
 
-        HttpRequest request = HttpRequest.newBuilder()
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                 .uri(URI.create(config.getEndpointUrl()))
                 .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/json")
-                .header("Authorization", "Bearer " + config.getApiKey())
                 .header("User-Agent", "IntelliChat-Desktop/1.0")
-                .POST(HttpRequest.BodyPublishers.ofString(requestBody))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(requestBody));
+        if (config.getProviderType() != AIProviderConfig.ProviderType.OLLAMA && config.hasApiKey()) {
+            requestBuilder.header("Authorization", "Bearer " + config.getApiKey());
+        }
+        HttpRequest request = requestBuilder.build();
 
         try {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
@@ -94,7 +98,9 @@ public class LLMApiService implements AIService {
                     AIException.ErrorType.NETWORK_ERROR,
                     "Request timed out waiting for AI response (" + REQUEST_TIMEOUT.toSeconds() + "s).",
                     -1,
-                    "The model server may be experiencing high load. Try again or switch to a faster model.",
+                    config.getProviderType() == AIProviderConfig.ProviderType.OLLAMA
+                            ? "The local model may need more time. Try again or use a smaller model."
+                            : "The model server may be experiencing high load. Try again or switch to a faster model.",
                     e
             );
         } catch (IOException e) {
@@ -102,7 +108,9 @@ public class LLMApiService implements AIService {
                     AIException.ErrorType.NETWORK_ERROR,
                     "Network error connecting to " + config.getEndpointUrl() + ": " + e.getMessage(),
                     -1,
-                    "Check your internet connection, proxy, or DNS settings.",
+                    config.getProviderType() == AIProviderConfig.ProviderType.OLLAMA
+                            ? "Make sure Ollama is running and serving " + config.getEndpointUrl() + "."
+                            : "Check your internet connection, proxy, or DNS settings.",
                     e
             );
         } catch (InterruptedException e) {
@@ -111,7 +119,7 @@ public class LLMApiService implements AIService {
         }
     }
 
-    private String buildRequestBody(List<ChatMessage> history, ResponseStyle style) {
+    String buildRequestBody(List<ChatMessage> history, ResponseStyle style) {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", config.getModel());
         root.put("temperature", config.getTemperature());
@@ -139,9 +147,46 @@ public class LLMApiService implements AIService {
         return root.toString();
     }
 
-    private String parseAssistantResponse(String responseJson) throws AIException {
+    String buildOllamaRequestBody(List<ChatMessage> history, ResponseStyle style) {
+        ObjectNode root = objectMapper.createObjectNode();
+        root.put("model", config.getModel());
+        root.put("think", false);
+        root.put("stream", false);
+        ObjectNode options = root.putObject("options");
+        options.put("num_ctx", AIProviderConfig.OLLAMA_CONTEXT_LENGTH);
+        options.put("num_predict", AIProviderConfig.OLLAMA_OUTPUT_TOKEN_LIMIT);
+        options.put("temperature", AIProviderConfig.OLLAMA_TEMPERATURE);
+
+        ArrayNode messagesArray = root.putArray("messages");
+        ObjectNode systemMessage = messagesArray.addObject();
+        systemMessage.put("role", "system");
+        String instruction = style != null ? style.getSystemInstruction() : ResponseStyle.DETAILED.getSystemInstruction();
+        systemMessage.put("content", instruction);
+
+        int startIdx = Math.max(0, history.size() - 20);
+        for (int i = startIdx; i < history.size(); i++) {
+            ChatMessage message = history.get(i);
+            if (message.getContent().isBlank() || message.isSystem()) continue;
+            ObjectNode messageNode = messagesArray.addObject();
+            messageNode.put("role", message.isUser() ? "user" : "assistant");
+            messageNode.put("content", message.getContent());
+        }
+        return root.toString();
+    }
+
+    String parseAssistantResponse(String responseJson) throws AIException {
         try {
             JsonNode root = objectMapper.readTree(responseJson);
+            if (config.getProviderType() == AIProviderConfig.ProviderType.OLLAMA) {
+                String content = root.path("message").path("content").asText("").trim();
+                if (!content.isBlank()) return content;
+                throw new AIException(
+                        AIException.ErrorType.INVALID_RESPONSE,
+                        "Ollama returned an empty response.",
+                        200,
+                        "Check that the selected model is installed and available in Ollama."
+                );
+            }
             JsonNode choices = root.path("choices");
 
             if (choices.isArray() && !choices.isEmpty()) {
@@ -187,6 +232,15 @@ public class LLMApiService implements AIService {
 
         switch (statusCode) {
             case 401:
+                if (config.getProviderType() == AIProviderConfig.ProviderType.OLLAMA) {
+                    throw new AIException(
+                            AIException.ErrorType.AUTHENTICATION_ERROR,
+                            "The local model server rejected the request (HTTP 401).",
+                            statusCode,
+                            "Verify Ollama is running and that the endpoint is " + config.getEndpointUrl() + ". Local Ollama does not use an API key.",
+                            null
+                    );
+                }
                 throw new AIException(
                         AIException.ErrorType.AUTHENTICATION_ERROR,
                         "Authentication failed: Invalid or expired API key.",
@@ -215,7 +269,9 @@ public class LLMApiService implements AIService {
                         AIException.ErrorType.CONFIGURATION_ERROR,
                         "Model or endpoint not found (" + config.getModel() + ").",
                         statusCode,
-                        "Check that the model name and endpoint URL are spelled correctly.",
+                        config.getProviderType() == AIProviderConfig.ProviderType.OLLAMA
+                                ? "Check that Ollama is running at " + config.getEndpointUrl() + " and that the model is installed (ollama list)."
+                                : "Check that the model name and endpoint URL are spelled correctly.",
                         null
                 );
             case 500:
@@ -260,7 +316,7 @@ public class LLMApiService implements AIService {
 
     @Override
     public void testConnection() throws AIException {
-        if (!isConfigured()) {
+        if (!config.isLocal() && !isConfigured()) {
             throw new AIException(AIException.ErrorType.CONFIGURATION_ERROR, "API key is missing.");
         }
         // Send a minimal prompt to verify credentials and reachability
@@ -280,6 +336,7 @@ public class LLMApiService implements AIService {
 
     @Override
     public boolean isConfigured() {
-        return config.hasApiKey();
+        // Local providers authenticate through the local model server, not an API key.
+        return config.isLocal() || config.hasApiKey();
     }
 }

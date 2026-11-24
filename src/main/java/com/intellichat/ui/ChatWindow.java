@@ -14,6 +14,10 @@ import javax.swing.border.CompoundBorder;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
 import java.awt.*;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -21,12 +25,14 @@ import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.List;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 
 /**
- * Main application window for IntelliChat.
- * Features a modern split layout with a conversational history sidebar,
- * customizable response style selector, formatted message bubbles, typing indicators,
- * and robust EDT-safe asynchronous message dispatch.
+ * Polished, modern desktop AI chat window for IntelliChat.
+ * Designed with a dark charcoal aesthetic, restrained sapphire-indigo accent,
+ * conversation history sidebar, welcome screen with suggested prompts,
+ * responsive layout, and thread-safe EDT operations.
  */
 public class ChatWindow extends JFrame implements ChatEventListener {
 
@@ -36,26 +42,36 @@ public class ChatWindow extends JFrame implements ChatEventListener {
     // Sidebar components
     private DefaultListModel<ChatSession> sessionListModel;
     private JList<ChatSession> sessionList;
+    private JTextField conversationSearchField;
+    private List<ChatSession> allSessions = List.of();
     private JLabel providerStatusLabel;
+    private JButton newChatBtn;
+    private JButton settingsBtn;
 
     // Main Chat components
     private JLabel currentTitleLabel;
     private JComboBox<ResponseStyle> styleComboBox;
     private JPanel messagesContainer;
     private JScrollPane messagesScrollPane;
+    private JPanel centerContentWrapper;
     private TypingIndicatorPanel typingIndicator;
+    private int renderedTranscriptWidth = -1;
+
+    // Composer components
+    private JPanel composerCard;
     private JTextArea inputArea;
     private JButton sendButton;
     private JButton clearButton;
     private JButton themeToggleButton;
+    private JLabel hintLabel;
 
     public ChatWindow(ChatManager chatManager) {
         super("IntelliChat — AI Desktop Assistant");
         this.chatManager = chatManager;
 
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(1020, 720);
-        setMinimumSize(new Dimension(800, 560));
+        setSize(1180, 780);
+        setMinimumSize(new Dimension(920, 620));
         setLocationRelativeTo(null);
 
         chatManager.addListener(this);
@@ -78,44 +94,99 @@ public class ChatWindow extends JFrame implements ChatEventListener {
 
     private void initUI() {
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-        splitPane.setDividerLocation(260);
-        splitPane.setDividerSize(4);
+        splitPane.setDividerLocation(248);
+        splitPane.setDividerSize(1);
+        splitPane.setBorder(null);
         splitPane.setContinuousLayout(true);
 
-        splitPane.setLeftComponent(createSidebarPanel());
-        splitPane.setRightComponent(createMainChatPanel());
+        JPanel sidebar = createSidebarPanel();
+        JPanel mainChat = createMainChatPanel();
 
+        sidebar.setMinimumSize(new Dimension(220, 400));
+        mainChat.setMinimumSize(new Dimension(500, 400));
+
+        splitPane.setLeftComponent(sidebar);
+        splitPane.setRightComponent(mainChat);
+
+        getContentPane().setBackground(UITheme.BG_WINDOW);
         getContentPane().setLayout(new BorderLayout());
         getContentPane().add(splitPane, BorderLayout.CENTER);
     }
 
     // =========================================================================
-    // Sidebar: Conversation History & Provider Settings
+    // Sidebar: Branding, New Chat, Conversation History, & API Settings
     // =========================================================================
     private JPanel createSidebarPanel() {
         JPanel sidebar = new JPanel(new BorderLayout());
-        sidebar.setBorder(new EmptyBorder(12, 10, 10, 10));
+        sidebar.setBackground(UITheme.BG_SIDEBAR);
+        sidebar.setBorder(new CompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 0, 1, UITheme.BORDER_SUBTLE),
+                new EmptyBorder(16, 12, 12, 12)
+        ));
 
-        // Top: App branding + New Chat Button
-        JPanel topBox = new JPanel(new BorderLayout(0, 10));
+        // Top: Branding & New Chat button
+        JPanel topBox = new JPanel(new BorderLayout(0, 12));
         topBox.setOpaque(false);
 
-        JLabel brandLabel = new JLabel("🤖 IntelliChat", JLabel.LEFT);
-        brandLabel.setFont(brandLabel.getFont().deriveFont(Font.BOLD, 16f));
-        topBox.add(brandLabel, BorderLayout.NORTH);
+        JPanel brandPanel = new JPanel(new GridLayout(2, 1, 0, 2));
+        brandPanel.setOpaque(false);
 
-        JButton newChatBtn = new JButton("➕  New Chat");
-        newChatBtn.setFont(newChatBtn.getFont().deriveFont(Font.BOLD, 13f));
-        newChatBtn.setFocusable(false);
-        newChatBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        JLabel brandLabel = new JLabel("IntelliChat");
+        brandLabel.setFont(UITheme.FONT_TITLE);
+        brandLabel.setForeground(UITheme.TEXT_PRIMARY);
+
+        JLabel subBrandLabel = new JLabel("AI Desktop Assistant");
+        subBrandLabel.setFont(UITheme.FONT_SMALL);
+        subBrandLabel.setForeground(UITheme.TEXT_MUTED);
+
+        brandPanel.add(brandLabel);
+        brandPanel.add(subBrandLabel);
+        topBox.add(brandPanel, BorderLayout.NORTH);
+
+        newChatBtn = new JButton("+  New chat");
+        UITheme.styleActionButton(newChatBtn, true);
+        newChatBtn.setPreferredSize(new Dimension(100, 36));
         newChatBtn.addActionListener(e -> chatManager.createNewSession());
         topBox.add(newChatBtn, BorderLayout.CENTER);
 
         sidebar.add(topBox, BorderLayout.NORTH);
 
-        // Center: Scrollable Session History List
+        // Center: Searchable conversation history
+        JPanel historyPanel = new JPanel(new BorderLayout(0, 8));
+        historyPanel.setOpaque(false);
+
+        JPanel historyHeader = new JPanel(new BorderLayout());
+        historyHeader.setOpaque(false);
+        JLabel historyLabel = new JLabel("CONVERSATIONS");
+        historyLabel.setFont(UITheme.FONT_SMALL_BOLD);
+        historyLabel.setForeground(UITheme.TEXT_MUTED);
+        historyHeader.add(historyLabel, BorderLayout.WEST);
+
+        conversationSearchField = new JTextField();
+        conversationSearchField.setFont(UITheme.FONT_BODY);
+        conversationSearchField.setForeground(UITheme.TEXT_PRIMARY);
+        conversationSearchField.setBackground(UITheme.BG_INPUT);
+        conversationSearchField.setCaretColor(UITheme.TEXT_PRIMARY);
+        conversationSearchField.setToolTipText("Search conversations");
+        conversationSearchField.putClientProperty("JTextField.placeholderText", "Search conversations");
+        conversationSearchField.setBorder(new CompoundBorder(
+                new LineBorder(UITheme.BORDER_MUTED, 1, true),
+                new EmptyBorder(7, 10, 7, 10)
+        ));
+        conversationSearchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { filterSessions(); }
+            @Override public void removeUpdate(DocumentEvent e) { filterSessions(); }
+            @Override public void changedUpdate(DocumentEvent e) { filterSessions(); }
+        });
+        JPanel historyTools = new JPanel(new BorderLayout(0, 8));
+        historyTools.setOpaque(false);
+        historyTools.add(historyHeader, BorderLayout.NORTH);
+        historyTools.add(conversationSearchField, BorderLayout.CENTER);
+        historyPanel.add(historyTools, BorderLayout.NORTH);
+
         sessionListModel = new DefaultListModel<>();
         sessionList = new JList<>(sessionListModel);
+        sessionList.setBackground(UITheme.BG_SIDEBAR);
         sessionList.setCellRenderer(new SessionListRenderer(isDarkTheme));
         sessionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         sessionList.addListSelectionListener(e -> {
@@ -127,29 +198,35 @@ public class ChatWindow extends JFrame implements ChatEventListener {
             }
         });
 
-        // Context menu for Rename / Delete session
         setupSessionContextMenu();
 
         JScrollPane sessionScrollPane = new JScrollPane(sessionList);
+        sessionScrollPane.setBackground(UITheme.BG_SIDEBAR);
+        sessionScrollPane.getViewport().setBackground(UITheme.BG_SIDEBAR);
         sessionScrollPane.setBorder(new CompoundBorder(
-                new EmptyBorder(8, 0, 8, 0),
-                new LineBorder(isDarkTheme ? new Color(50, 55, 65) : new Color(220, 225, 230), 1, true)
+                new EmptyBorder(10, 0, 10, 0),
+                new LineBorder(UITheme.BORDER_SUBTLE, 1, true)
         ));
-        sidebar.add(sessionScrollPane, BorderLayout.CENTER);
+        sessionScrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        historyPanel.add(sessionScrollPane, BorderLayout.CENTER);
+        sidebar.add(historyPanel, BorderLayout.CENTER);
 
-        // Bottom: Provider Status Pill + Settings Button
-        JPanel bottomBox = new JPanel(new BorderLayout(4, 6));
+        // Bottom: Status Pill + Settings Button
+        JPanel bottomBox = new JPanel(new BorderLayout(0, 8));
         bottomBox.setOpaque(false);
-        bottomBox.setBorder(new EmptyBorder(6, 0, 0, 0));
+        bottomBox.setBorder(new CompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, UITheme.BORDER_SUBTLE),
+                new EmptyBorder(10, 0, 0, 0)
+        ));
 
         providerStatusLabel = new JLabel("Mock AI (Demo)", JLabel.LEFT);
-        providerStatusLabel.setFont(providerStatusLabel.getFont().deriveFont(Font.PLAIN, 11f));
-        providerStatusLabel.setForeground(isDarkTheme ? new Color(180, 200, 220) : Color.DARK_GRAY);
+        providerStatusLabel.setFont(UITheme.FONT_SMALL);
+        providerStatusLabel.setForeground(UITheme.TEXT_SECONDARY);
         bottomBox.add(providerStatusLabel, BorderLayout.NORTH);
 
-        JButton settingsBtn = new JButton("⚙️  API Settings");
-        settingsBtn.setFocusable(false);
-        settingsBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        settingsBtn = new JButton("API settings");
+        UITheme.styleActionButton(settingsBtn, false);
+        settingsBtn.setPreferredSize(new Dimension(100, 34));
         settingsBtn.addActionListener(e -> openSettingsDialog());
         bottomBox.add(settingsBtn, BorderLayout.CENTER);
 
@@ -159,8 +236,13 @@ public class ChatWindow extends JFrame implements ChatEventListener {
 
     private void setupSessionContextMenu() {
         JPopupMenu contextMenu = new JPopupMenu();
+        contextMenu.setBackground(UITheme.BG_CARD);
+        contextMenu.setBorder(new LineBorder(UITheme.BORDER_MUTED, 1));
 
         JMenuItem renameItem = new JMenuItem("Rename Conversation");
+        renameItem.setFont(UITheme.FONT_BODY);
+        renameItem.setBackground(UITheme.BG_CARD);
+        renameItem.setForeground(UITheme.TEXT_PRIMARY);
         renameItem.addActionListener(e -> {
             ChatSession selected = sessionList.getSelectedValue();
             if (selected != null) {
@@ -177,6 +259,9 @@ public class ChatWindow extends JFrame implements ChatEventListener {
         contextMenu.add(renameItem);
 
         JMenuItem deleteItem = new JMenuItem("Delete Conversation");
+        deleteItem.setFont(UITheme.FONT_BODY);
+        deleteItem.setBackground(UITheme.BG_CARD);
+        deleteItem.setForeground(UITheme.COLOR_DANGER);
         deleteItem.addActionListener(e -> {
             ChatSession selected = sessionList.getSelectedValue();
             if (selected != null) {
@@ -209,38 +294,45 @@ public class ChatWindow extends JFrame implements ChatEventListener {
     }
 
     // =========================================================================
-    // Main Chat View: Toolbar, Message Stream, and Input Area
+    // Main Chat View: Toolbar, Message Stream / Welcome Screen, & Composer
     // =========================================================================
     private JPanel createMainChatPanel() {
         JPanel mainPanel = new JPanel(new BorderLayout());
+        mainPanel.setBackground(UITheme.BG_MAIN_PANEL);
 
         // 1. Top Toolbar
         JPanel toolbar = new JPanel(new BorderLayout(8, 0));
+        toolbar.setBackground(UITheme.BG_MAIN_PANEL);
         toolbar.setBorder(new CompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, isDarkTheme ? new Color(50, 55, 65) : new Color(220, 225, 230)),
-                new EmptyBorder(10, 16, 10, 16)
+                BorderFactory.createMatteBorder(0, 0, 1, 0, UITheme.BORDER_SUBTLE),
+                new EmptyBorder(10, 20, 10, 20)
         ));
 
         currentTitleLabel = new JLabel("Welcome to IntelliChat");
-        currentTitleLabel.setFont(currentTitleLabel.getFont().deriveFont(Font.BOLD, 14f));
+        currentTitleLabel.setFont(UITheme.FONT_TITLE);
+        currentTitleLabel.setForeground(UITheme.TEXT_PRIMARY);
         toolbar.add(currentTitleLabel, BorderLayout.WEST);
 
         JPanel controlsRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         controlsRight.setOpaque(false);
 
-        JLabel styleLabel = new JLabel("Style:");
-        styleLabel.setFont(styleLabel.getFont().deriveFont(Font.PLAIN, 12f));
+        JLabel styleLabel = new JLabel("Response");
+        styleLabel.setFont(UITheme.FONT_SMALL);
+        styleLabel.setForeground(UITheme.TEXT_MUTED);
         controlsRight.add(styleLabel);
 
         styleComboBox = new JComboBox<>(ResponseStyle.values());
         styleComboBox.setSelectedItem(ResponseStyle.DETAILED);
+        styleComboBox.setFont(UITheme.FONT_SMALL);
+        styleComboBox.setBackground(UITheme.BG_CARD);
+        styleComboBox.setForeground(UITheme.TEXT_PRIMARY);
         styleComboBox.setFocusable(false);
         styleComboBox.setToolTipText("Select response style: Simple (concise) or Detailed (in-depth)");
         controlsRight.add(styleComboBox);
 
-        clearButton = new JButton("🧹 Clear");
-        clearButton.setToolTipText("Clear all messages in the current conversation");
-        clearButton.setFocusable(false);
+        clearButton = new JButton("Clear");
+        UITheme.styleGhostButton(clearButton);
+        clearButton.setToolTipText("Clear all messages in this conversation");
         clearButton.addActionListener(e -> {
             int confirm = JOptionPane.showConfirmDialog(
                     this,
@@ -254,45 +346,87 @@ public class ChatWindow extends JFrame implements ChatEventListener {
         });
         controlsRight.add(clearButton);
 
-        themeToggleButton = new JButton(isDarkTheme ? "☀️ Light" : "🌙 Dark");
-        themeToggleButton.setToolTipText("Toggle light/dark appearance");
-        themeToggleButton.setFocusable(false);
+        themeToggleButton = new JButton(isDarkTheme ? "Light theme" : "Dark theme");
+        UITheme.styleGhostButton(themeToggleButton);
+        themeToggleButton.setToolTipText("Toggle appearance theme");
         themeToggleButton.addActionListener(e -> toggleTheme());
         controlsRight.add(themeToggleButton);
 
         toolbar.add(controlsRight, BorderLayout.EAST);
         mainPanel.add(toolbar, BorderLayout.NORTH);
 
-        // 2. Center Message View
+        // 2. Center Message View & Welcome Screen Container
         messagesContainer = new JPanel();
         messagesContainer.setLayout(new BoxLayout(messagesContainer, BoxLayout.Y_AXIS));
-        messagesContainer.setOpaque(false);
+        messagesContainer.setBackground(UITheme.BG_MAIN_PANEL);
 
         messagesScrollPane = new JScrollPane(messagesContainer);
+        messagesScrollPane.setBackground(UITheme.BG_MAIN_PANEL);
+        messagesScrollPane.getViewport().setBackground(UITheme.BG_MAIN_PANEL);
         messagesScrollPane.setBorder(null);
         messagesScrollPane.getVerticalScrollBar().setUnitIncrement(16);
         messagesScrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
 
-        JPanel centerWrapper = new JPanel(new BorderLayout());
-        centerWrapper.add(messagesScrollPane, BorderLayout.CENTER);
+        centerContentWrapper = new JPanel(new BorderLayout());
+        centerContentWrapper.setBackground(UITheme.BG_MAIN_PANEL);
+        centerContentWrapper.add(messagesScrollPane, BorderLayout.CENTER);
 
         typingIndicator = new TypingIndicatorPanel(isDarkTheme);
-        centerWrapper.add(typingIndicator, BorderLayout.SOUTH);
+        centerContentWrapper.add(typingIndicator, BorderLayout.SOUTH);
 
-        mainPanel.add(centerWrapper, BorderLayout.CENTER);
+        messagesContainer.setBorder(new EmptyBorder(20, 40, 24, 40));
+        messagesScrollPane.getViewport().addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                int width = transcriptWidth();
+                if (width != renderedTranscriptWidth) {
+                    renderCurrentSessionMessages(chatManager.getCurrentSession());
+                }
+            }
+        });
 
-        // 3. Bottom Input Box
-        JPanel inputContainer = new JPanel(new BorderLayout(8, 0));
-        inputContainer.setBorder(new CompoundBorder(
-                BorderFactory.createMatteBorder(1, 0, 0, 0, isDarkTheme ? new Color(50, 55, 65) : new Color(220, 225, 230)),
-                new EmptyBorder(12, 16, 12, 16)
+        mainPanel.add(centerContentWrapper, BorderLayout.CENTER);
+
+        // 3. Bottom Modern Message Composer Card
+        JPanel bottomContainer = new JPanel(new BorderLayout());
+        bottomContainer.setBackground(UITheme.BG_MAIN_PANEL);
+        bottomContainer.setBorder(new EmptyBorder(8, 20, 16, 20));
+
+        composerCard = new JPanel(new BorderLayout(8, 6));
+        composerCard.setBackground(UITheme.BG_COMPOSER);
+        composerCard.setBorder(new CompoundBorder(
+                new LineBorder(UITheme.BORDER_MUTED, 1, true),
+                new EmptyBorder(8, 12, 8, 12)
         ));
 
-        inputArea = new JTextArea(3, 40);
+        inputArea = new JTextArea(4, 40);
         inputArea.setLineWrap(true);
         inputArea.setWrapStyleWord(true);
-        inputArea.setFont(inputArea.getFont().deriveFont(13f));
-        inputArea.setBorder(new EmptyBorder(6, 8, 6, 8));
+        inputArea.setFont(UITheme.FONT_BODY);
+        inputArea.setBackground(UITheme.BG_COMPOSER);
+        inputArea.setForeground(UITheme.TEXT_PRIMARY);
+        inputArea.setCaretColor(UITheme.TEXT_PRIMARY);
+        inputArea.setBorder(new EmptyBorder(4, 4, 4, 4));
+        inputArea.putClientProperty("JTextArea.placeholderText", "Message IntelliChat…");
+
+        // Subtle composer border highlight on focus
+        inputArea.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                composerCard.setBorder(new CompoundBorder(
+                        new LineBorder(UITheme.BORDER_FOCUS, 1, true),
+                        new EmptyBorder(8, 12, 8, 12)
+                ));
+            }
+
+            @Override
+            public void focusLost(FocusEvent e) {
+                composerCard.setBorder(new CompoundBorder(
+                        new LineBorder(UITheme.BORDER_MUTED, 1, true),
+                        new EmptyBorder(8, 12, 8, 12)
+                ));
+            }
+        });
 
         // Enter sends message; Shift+Enter inserts newline
         inputArea.addKeyListener(new KeyAdapter() {
@@ -310,20 +444,126 @@ public class ChatWindow extends JFrame implements ChatEventListener {
         });
 
         JScrollPane inputScroll = new JScrollPane(inputArea);
-        inputScroll.setBorder(new LineBorder(isDarkTheme ? new Color(65, 75, 90) : new Color(200, 205, 215), 1, true));
-        inputContainer.add(inputScroll, BorderLayout.CENTER);
+        inputScroll.setBorder(null);
+        inputScroll.setOpaque(false);
+        inputScroll.getViewport().setOpaque(false);
+        composerCard.add(inputScroll, BorderLayout.CENTER);
 
-        sendButton = new JButton("Send ⬆");
-        sendButton.setFont(sendButton.getFont().deriveFont(Font.BOLD, 13f));
-        sendButton.setFocusable(false);
-        sendButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        sendButton.setPreferredSize(new Dimension(90, 48));
+        // Bottom Action Bar: Shortcut hint + Send button
+        JPanel composerFooter = new JPanel(new BorderLayout(8, 0));
+        composerFooter.setOpaque(false);
+
+        hintLabel = new JLabel("Enter to send  ·  Shift+Enter for a new line");
+        hintLabel.setFont(UITheme.FONT_SMALL);
+        hintLabel.setForeground(UITheme.TEXT_MUTED);
+        composerFooter.add(hintLabel, BorderLayout.WEST);
+
+        sendButton = new JButton("Send");
+        UITheme.styleActionButton(sendButton, true);
+        sendButton.setPreferredSize(new Dimension(86, 32));
+        sendButton.setEnabled(false);
         sendButton.addActionListener(e -> handleSendMessage());
-        inputContainer.add(sendButton, BorderLayout.EAST);
+        composerFooter.add(sendButton, BorderLayout.EAST);
 
-        mainPanel.add(inputContainer, BorderLayout.SOUTH);
+        inputArea.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { updateSendButton(); }
+            @Override public void removeUpdate(DocumentEvent e) { updateSendButton(); }
+            @Override public void changedUpdate(DocumentEvent e) { updateSendButton(); }
+        });
+
+        composerCard.add(composerFooter, BorderLayout.SOUTH);
+        bottomContainer.add(composerCard, BorderLayout.CENTER);
+        mainPanel.add(bottomContainer, BorderLayout.SOUTH);
 
         return mainPanel;
+    }
+
+    // =========================================================================
+    // Clean Welcome Screen with Suggested Prompts
+    // =========================================================================
+    private JPanel createWelcomeScreen() {
+        JPanel welcomePanel = new JPanel();
+        welcomePanel.setLayout(new BoxLayout(welcomePanel, BoxLayout.Y_AXIS));
+        welcomePanel.setBackground(UITheme.BG_MAIN_PANEL);
+        welcomePanel.setBorder(new EmptyBorder(40, 24, 20, 24));
+
+        JLabel titleLabel = new JLabel("Start a conversation", JLabel.CENTER);
+        titleLabel.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 20));
+        titleLabel.setForeground(UITheme.TEXT_PRIMARY);
+        titleLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        welcomePanel.add(titleLabel);
+        welcomePanel.add(Box.createVerticalStrut(6));
+
+        JLabel subLabel = new JLabel("Ask a question or choose a starter below.", JLabel.CENTER);
+        subLabel.setFont(UITheme.FONT_BODY);
+        subLabel.setForeground(UITheme.TEXT_MUTED);
+        subLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        welcomePanel.add(subLabel);
+        welcomePanel.add(Box.createVerticalStrut(30));
+
+        // 2x2 Suggested Prompts Grid
+        JPanel grid = new JPanel(new GridLayout(2, 2, 12, 12));
+        grid.setOpaque(false);
+        grid.setMaximumSize(new Dimension(720, 160));
+        grid.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        grid.add(createPromptChip("Concurrency", "Explain Java virtual threads and concurrency in Java 21+"));
+        grid.add(createPromptChip("Swing & EDT", "How does Swing's Event Dispatch Thread work?"));
+        grid.add(createPromptChip("Code debugging", "Help me understand and debug a NullPointerException"));
+        grid.add(createPromptChip("Architecture", "Explain clean architecture and separation of concerns"));
+
+        welcomePanel.add(grid);
+        return welcomePanel;
+    }
+
+    private JPanel createPromptChip(String category, String promptText) {
+        JPanel chip = new JPanel(new BorderLayout(0, 4));
+        chip.setBackground(UITheme.BG_CARD);
+        chip.setBorder(new CompoundBorder(
+                new LineBorder(UITheme.BORDER_MUTED, 1, true),
+                new EmptyBorder(10, 14, 10, 14)
+        ));
+        chip.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+        JLabel catLabel = new JLabel(category);
+        catLabel.setFont(UITheme.FONT_SMALL_BOLD);
+        catLabel.setForeground(UITheme.TEXT_ACCENT);
+
+        JLabel promptLabel = new JLabel("<html>" + promptText + "</html>");
+        promptLabel.setFont(UITheme.FONT_SMALL);
+        promptLabel.setForeground(UITheme.TEXT_SECONDARY);
+
+        chip.add(catLabel, BorderLayout.NORTH);
+        chip.add(promptLabel, BorderLayout.CENTER);
+
+        // Hover effect & click dispatch
+        chip.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                chip.setBackground(UITheme.BG_CARD_HOVER);
+                chip.setBorder(new CompoundBorder(
+                        new LineBorder(UITheme.BORDER_FOCUS, 1, true),
+                        new EmptyBorder(10, 14, 10, 14)
+                ));
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                chip.setBackground(UITheme.BG_CARD);
+                chip.setBorder(new CompoundBorder(
+                        new LineBorder(UITheme.BORDER_MUTED, 1, true),
+                        new EmptyBorder(10, 14, 10, 14)
+                ));
+            }
+
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                inputArea.setText(promptText);
+                handleSendMessage();
+            }
+        });
+
+        return chip;
     }
 
     private void handleSendMessage() {
@@ -341,12 +581,24 @@ public class ChatWindow extends JFrame implements ChatEventListener {
         chatManager.sendMessage(text, selectedStyle);
     }
 
+    private void updateSendButton() {
+        if (sendButton != null && inputArea != null) {
+            sendButton.setEnabled(!inputArea.getText().isBlank() && !chatManager.isGenerating());
+        }
+    }
+
+    private int transcriptWidth() {
+        if (messagesScrollPane == null) return 720;
+        int viewportWidth = messagesScrollPane.getViewport().getWidth();
+        if (viewportWidth <= 0) return 720;
+        return Math.max(320, Math.min(820, viewportWidth - 80));
+    }
+
     private void registerKeyboardShortcuts() {
         JRootPane root = getRootPane();
         InputMap inputMap = root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
         ActionMap actionMap = root.getActionMap();
 
-        // Ctrl+N for New Chat
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_N, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()), "newChat");
         actionMap.put("newChat", new AbstractAction() {
             @Override
@@ -355,7 +607,6 @@ public class ChatWindow extends JFrame implements ChatEventListener {
             }
         });
 
-        // Ctrl+L for Clear Chat
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_L, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()), "clearChat");
         actionMap.put("clearChat", new AbstractAction() {
             @Override
@@ -364,7 +615,6 @@ public class ChatWindow extends JFrame implements ChatEventListener {
             }
         });
 
-        // Ctrl+Comma for Settings
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()), "openSettings");
         actionMap.put("openSettings", new AbstractAction() {
             @Override
@@ -384,25 +634,41 @@ public class ChatWindow extends JFrame implements ChatEventListener {
         try {
             if (isDarkTheme) {
                 UIManager.setLookAndFeel(new FlatDarkLaf());
-                themeToggleButton.setText("☀️ Light");
+                themeToggleButton.setText("Light theme");
             } else {
                 UIManager.setLookAndFeel(new FlatLightLaf());
-                themeToggleButton.setText("🌙 Dark");
+                themeToggleButton.setText("Dark theme");
             }
-            SwingUtilities.updateComponentTreeUI(this);
-            sessionList.setCellRenderer(new SessionListRenderer(isDarkTheme));
+            UITheme.applyTheme(isDarkTheme);
+            getContentPane().removeAll();
+            initUI();
+            registerKeyboardShortcuts();
+            refreshSessionsList(chatManager.getAllSessions());
             renderCurrentSessionMessages(chatManager.getCurrentSession());
+            updateProviderStatus(chatManager.getAiService());
+            revalidate();
+            repaint();
         } catch (Exception e) {
-            e.printStackTrace();
+            isDarkTheme = !isDarkTheme;
+            UITheme.applyTheme(isDarkTheme);
+            JOptionPane.showMessageDialog(this, "Unable to switch theme: " + e.getMessage(),
+                    "Theme Error", JOptionPane.ERROR_MESSAGE);
         }
     }
 
     private void renderCurrentSessionMessages(ChatSession session) {
+        renderedTranscriptWidth = transcriptWidth();
         messagesContainer.removeAll();
         if (session != null) {
-            currentTitleLabel.setText(session.getTitle());
-            for (ChatMessage msg : session.getMessages()) {
-                messagesContainer.add(new MessageBubblePanel(msg, isDarkTheme));
+            String title = session.getTitle();
+            currentTitleLabel.setText(title.length() > 48 ? title.substring(0, 45) + "…" : title);
+            currentTitleLabel.setToolTipText(title);
+            if (session.isEmpty()) {
+                messagesContainer.add(createWelcomeScreen());
+            } else {
+                for (ChatMessage msg : session.getMessages()) {
+                    messagesContainer.add(new MessageBubblePanel(msg, isDarkTheme, renderedTranscriptWidth));
+                }
             }
         } else {
             currentTitleLabel.setText("No Conversation Selected");
@@ -413,7 +679,14 @@ public class ChatWindow extends JFrame implements ChatEventListener {
     }
 
     private void appendMessage(ChatMessage msg) {
-        messagesContainer.add(new MessageBubblePanel(msg, isDarkTheme));
+        ChatSession current = chatManager.getCurrentSession();
+        // If this was the first message in an empty session, replace the welcome screen
+        if (current != null && current.getMessageCount() <= 1) {
+            renderCurrentSessionMessages(current);
+            return;
+        }
+
+        messagesContainer.add(new MessageBubblePanel(msg, isDarkTheme, renderedTranscriptWidth));
         messagesContainer.revalidate();
         messagesContainer.repaint();
         scrollToBottom();
@@ -427,9 +700,20 @@ public class ChatWindow extends JFrame implements ChatEventListener {
     }
 
     private void refreshSessionsList(List<ChatSession> sessions) {
+        allSessions = sessions == null ? List.of() : List.copyOf(sessions);
+        filterSessions();
+    }
+
+    private void filterSessions() {
+        if (sessionListModel == null) return;
+        String query = conversationSearchField == null
+                ? ""
+                : conversationSearchField.getText().trim().toLowerCase();
         sessionListModel.clear();
-        for (ChatSession s : sessions) {
-            sessionListModel.addElement(s);
+        for (ChatSession s : allSessions) {
+            if (query.isBlank() || s.getTitle().toLowerCase().contains(query)) {
+                sessionListModel.addElement(s);
+            }
         }
         if (chatManager.getCurrentSession() != null) {
             sessionList.setSelectedValue(chatManager.getCurrentSession(), true);
@@ -438,13 +722,16 @@ public class ChatWindow extends JFrame implements ChatEventListener {
 
     private void updateProviderStatus(AIService service) {
         if (service == null) return;
-        String name = service.getProviderName();
-        if (service.isConfigured()) {
-            providerStatusLabel.setText("🟢 " + name);
-            providerStatusLabel.setForeground(isDarkTheme ? new Color(130, 220, 160) : new Color(20, 120, 50));
+        if (service.getConfig().isLocal()) {
+            providerStatusLabel.setText("Local · " + service.getConfig().getModel());
+            providerStatusLabel.setForeground(UITheme.TEXT_SECONDARY);
+        } else if (service.isConfigured()) {
+            String name = service.getConfig().getProviderType().getDisplayName();
+            providerStatusLabel.setText("Connected · " + name);
+            providerStatusLabel.setForeground(UITheme.COLOR_SUCCESS);
         } else {
-            providerStatusLabel.setText("🟡 " + name + " (No Key)");
-            providerStatusLabel.setForeground(isDarkTheme ? new Color(240, 200, 120) : new Color(160, 110, 20));
+            providerStatusLabel.setText("Offline · " + service.getConfig().getProviderType().getDisplayName());
+            providerStatusLabel.setForeground(UITheme.COLOR_WARNING);
         }
     }
 
@@ -481,11 +768,13 @@ public class ChatWindow extends JFrame implements ChatEventListener {
                 sendButton.setEnabled(false);
                 sendButton.setText("Thinking...");
                 clearButton.setEnabled(false);
+                inputArea.setEnabled(false);
             } else {
                 typingIndicator.stopAnimation();
-                sendButton.setEnabled(true);
-                sendButton.setText("Send ⬆");
+                updateSendButton();
+                sendButton.setText("Send");
                 clearButton.setEnabled(true);
+                inputArea.setEnabled(true);
                 inputArea.requestFocusInWindow();
             }
         });

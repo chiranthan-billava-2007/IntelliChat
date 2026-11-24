@@ -1,11 +1,26 @@
-target/
-.tools/
-.m2/
+# Maven build output and local dependency caches
+/target/
+/.m2/
+/.tools/
+
+# Local conversation data and credentials
+/chat_history/
+.env
+.env.*
+!.env.example
+api_keys.json
+credentials.json
+
+# IDE and OS files
 .idea/
 *.iml
-*.class
 .DS_Store
+Thumbs.db
+
+# Unrelated local project folders
+/java/
+/untitled/
+
+# Logs and compiled Java files
 *.log
-.env
-api_keys.json
-chat_history/
+*.class

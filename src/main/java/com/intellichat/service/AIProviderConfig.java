@@ -8,11 +8,18 @@ import java.util.Objects;
  */
 public class AIProviderConfig {
 
+    public static final String OLLAMA_DEFAULT_ENDPOINT = "http://127.0.0.1:11434/api/chat";
+    public static final String OLLAMA_DEFAULT_MODEL = "qwen3.5:9b";
+    public static final int OLLAMA_CONTEXT_LENGTH = 4096;
+    public static final int OLLAMA_OUTPUT_TOKEN_LIMIT = 2048;
+    public static final double OLLAMA_TEMPERATURE = 0.35;
+
     public enum ProviderType {
         MOCK("Mock AI (Offline Demo)", "Offline simulated AI assistant without requiring any API key"),
         GROQ("Groq (Fast / Free-tier)", "High-speed inference API with generous free tier (Llama 3.3)"),
         GEMINI("Google Gemini", "Google's Gemini 1.5/2.0 Flash models via official OpenAI-compatible endpoint"),
         OPENAI("OpenAI", "Official OpenAI ChatGPT API (e.g. gpt-4o-mini)"),
+        OLLAMA("Ollama (Local Qwen)", "Local Qwen model via the Ollama chat API"),
         CUSTOM("Custom / Local Ollama", "Custom OpenAI-compatible HTTP endpoint (e.g. http://localhost:11434/v1)");
 
         private final String displayName;
@@ -60,6 +67,17 @@ public class AIProviderConfig {
      * If none found, defaults to MOCK provider for seamless out-of-the-box operation.
      */
     public static AIProviderConfig fromEnvironment() {
+        String requestedProvider = System.getenv("INTELLICHAT_PROVIDER");
+        if (requestedProvider != null && requestedProvider.equalsIgnoreCase("ollama")) {
+            return ollama();
+        }
+
+        // A model override is an explicit request to use the local Qwen/Ollama path.
+        String localModel = System.getenv("OLLAMA_MODEL");
+        if (localModel != null && !localModel.isBlank()) {
+            return ollama();
+        }
+
         String groqKey = System.getenv("GROQ_API_KEY");
         if (groqKey != null && !groqKey.isBlank()) {
             return groq(groqKey);
@@ -118,6 +136,17 @@ public class AIProviderConfig {
         );
     }
 
+    public static AIProviderConfig ollama() {
+        String model = System.getenv().getOrDefault("OLLAMA_MODEL", OLLAMA_DEFAULT_MODEL);
+        return new AIProviderConfig(
+                ProviderType.OLLAMA,
+                "",
+                OLLAMA_DEFAULT_ENDPOINT,
+                model,
+                0.7
+        );
+    }
+
     public static AIProviderConfig custom(String apiKey, String endpoint, String model) {
         return new AIProviderConfig(
                 ProviderType.CUSTOM,
@@ -150,6 +179,10 @@ public class AIProviderConfig {
 
     public boolean isMock() {
         return providerType == ProviderType.MOCK;
+    }
+
+    public boolean isLocal() {
+        return providerType == ProviderType.OLLAMA || providerType == ProviderType.CUSTOM;
     }
 
     public boolean hasApiKey() {
