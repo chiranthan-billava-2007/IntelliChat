@@ -3,6 +3,9 @@ package com.intellichat.manager;
 import com.intellichat.model.ChatMessage;
 import com.intellichat.model.ChatSession;
 import com.intellichat.model.ResponseStyle;
+import com.intellichat.service.AIException;
+import com.intellichat.service.AIProviderConfig;
+import com.intellichat.service.AIService;
 import com.intellichat.service.MockAIService;
 import com.intellichat.storage.ChatHistoryService;
 import org.junit.jupiter.api.AfterEach;
@@ -12,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -132,5 +137,49 @@ class ChatManagerTest {
 
         chatManager.clearCurrentConversation();
         assertEquals(0, chatManager.getCurrentSession().getMessageCount());
+    }
+
+    @Test
+    @DisplayName("Persists AI reply to its own session when user switches sessions mid-generation")
+    void testReplyPersistedAfterSessionSwitch() throws Exception {
+        CountDownLatch generationStarted = new CountDownLatch(1);
+        CountDownLatch releaseReply = new CountDownLatch(1);
+        AIService blockingService = new AIService() {
+            @Override
+            public String generateResponse(List<ChatMessage> history, ResponseStyle style) throws AIException {
+                generationStarted.countDown();
+                try {
+                    if (!releaseReply.await(5, TimeUnit.SECONDS)) {
+                        throw new AIException(AIException.ErrorType.NETWORK_ERROR, "Test timed out");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AIException(AIException.ErrorType.NETWORK_ERROR, "Interrupted", e);
+                }
+                return "Delayed reply";
+            }
+            @Override public String getProviderName() { return "Blocking Test Service"; }
+            @Override public AIProviderConfig getConfig() { return AIProviderConfig.mock(); }
+            @Override public void testConnection() {}
+            @Override public boolean isConfigured() { return true; }
+        };
+
+        chatManager.shutdown();
+        chatManager = new ChatManager(storageService, blockingService);
+        ChatSession originalSession = chatManager.getCurrentSession();
+
+        CompletableFuture<ChatMessage> future = chatManager.sendMessage("Question", ResponseStyle.SIMPLE);
+        assertTrue(generationStarted.await(5, TimeUnit.SECONDS));
+
+        // User switches to a different conversation while the reply is still generating
+        ChatSession otherSession = chatManager.createNewSession();
+        assertNotEquals(originalSession.getId(), otherSession.getId());
+
+        releaseReply.countDown();
+        future.get(5, TimeUnit.SECONDS);
+
+        ChatSession persisted = storageService.loadSession(originalSession.getId()).orElseThrow();
+        assertEquals(2, persisted.getMessageCount());
+        assertEquals("Delayed reply", persisted.getLastMessage().getContent());
     }
 }

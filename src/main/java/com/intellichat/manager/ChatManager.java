@@ -185,7 +185,7 @@ public class ChatManager {
         final ChatSession targetSession = currentSession;
         final ChatMessage userMsg = ChatMessage.user(text.trim());
         targetSession.addMessage(userMsg);
-        saveCurrentSessionSilently();
+        saveSessionSilently(targetSession);
 
         fireMessageAdded(targetSession, userMsg);
         fireSessionsListChanged();
@@ -201,7 +201,9 @@ public class ChatManager {
                 ChatMessage aiMsg = ChatMessage.assistant(replyContent, style);
                 synchronized (ChatManager.this) {
                     targetSession.addMessage(aiMsg);
-                    saveCurrentSessionSilently();
+                    // Persist the session that received the reply, even if the user
+                    // switched to a different conversation while it was generating.
+                    saveSessionSilently(targetSession);
                 }
 
                 fireMessageAdded(targetSession, aiMsg);
@@ -257,11 +259,15 @@ public class ChatManager {
     }
 
     private synchronized void saveCurrentSessionSilently() {
-        if (currentSession != null) {
+        saveSessionSilently(currentSession);
+    }
+
+    private synchronized void saveSessionSilently(ChatSession session) {
+        if (session != null) {
             try {
-                storageService.saveSession(currentSession);
+                storageService.saveSession(session);
             } catch (StorageException e) {
-                LOGGER.log(Level.WARNING, "Failed to auto-save session: " + currentSession.getId(), e);
+                LOGGER.log(Level.WARNING, "Failed to auto-save session: " + session.getId(), e);
             }
         }
     }
