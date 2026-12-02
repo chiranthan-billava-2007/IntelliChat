@@ -26,7 +26,7 @@ public class AIProviderConfig {
     public static final String GEMINI_DEFAULT_MODEL = "gemini-3.8-flash";
 
     public static final String GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
-    public static final String GROQ_DEFAULT_MODEL = "llama-3.3-70b-versatile";
+    public static final String GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b";
     public static final String OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions";
     public static final String OPENAI_DEFAULT_MODEL = "gpt-4o-mini";
     public static final String CUSTOM_DEFAULT_ENDPOINT = "http://localhost:11434/v1/chat/completions";
@@ -36,7 +36,7 @@ public class AIProviderConfig {
 
     public enum ProviderType {
         MOCK("Mock AI (Offline Demo)", "Offline simulated AI assistant without requiring any API key"),
-        GROQ("Groq (Fast / Free-tier)", "High-speed inference API with generous free tier (Llama 3.3)"),
+        GROQ("Groq (Fast / Free-tier)", "High-speed inference API with generous free tier (gpt-oss-120b)"),
         GEMINI("Google Gemini", "Google's Gemini Flash models via official OpenAI-compatible endpoint"),
         OPENAI("OpenAI", "Official OpenAI ChatGPT API (e.g. gpt-4o-mini)"),
         OLLAMA("Ollama (Local Qwen)", "Local Qwen model via the Ollama chat API"),

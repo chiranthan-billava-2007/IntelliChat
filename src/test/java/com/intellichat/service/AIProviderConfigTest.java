@@ -16,6 +16,13 @@ class AIProviderConfigTest {
     }
 
     @Test
+    void groqDefaultUsesAModelTheGroqApiServes() {
+        // llama-3.3-70b-versatile returns 404 (model_not_found) for current Groq keys.
+        assertEquals("openai/gpt-oss-120b", AIProviderConfig.groq("key").getModel());
+        assertNotEquals("llama-3.3-70b-versatile", AIProviderConfig.groq("key").getModel());
+    }
+
+    @Test
     void everyProviderHasDefaultEndpointAndModel() {
         for (AIProviderConfig.ProviderType type : AIProviderConfig.ProviderType.values()) {
             assertNotNull(AIProviderConfig.defaultEndpointFor(type), type.name());
