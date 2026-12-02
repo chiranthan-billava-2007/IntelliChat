@@ -25,6 +25,23 @@ To use the terminal interface:
 java -jar target/intellichat.jar --cli
 ```
 
+## Windows
+
+1. Install a Java 21 JDK (for example, `winget install EclipseAdoptium.Temurin.21.JDK`), Git (`winget install Git.Git`) and Maven (`winget install Apache.Maven`). Open a new PowerShell window afterwards.
+2. Clone and build the project:
+
+```powershell
+git clone https://github.com/chiranthan-billava-2007/IntelliChat.git
+cd IntelliChat
+mvn test
+mvn package
+java -jar target\intellichat.jar
+```
+
+To use an API key from Windows Credential Manager, open **API Settings**, enter the key, and click **Save Key Securely**. To use an environment variable instead, run `setx GEMINI_API_KEY "your-key"` (or the variable for your provider) and restart IntelliChat. Environment variables take precedence over saved keys.
+
+Saving keys to Windows Credential Manager has not been verified on Windows yet. If it fails, use the environment variable and report the error.
+
 ## AI providers
 
 The application starts with its offline Mock AI provider when no provider credentials are configured. The settings dialog supports Groq, Google Gemini, OpenAI, Ollama, and custom OpenAI-compatible endpoints. API keys can be supplied through the corresponding environment variables (`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `INTELLICHAT_API_KEY`) or entered in the application settings. Do not commit credentials.
@@ -34,3 +51,5 @@ Ollama uses `http://127.0.0.1:11434/api/chat` and defaults to `qwen3.5:9b`. Set 
 ## Conversation data
 
 Conversation history is stored as JSON files in `chat_history/` under the working directory. This local data is excluded from version control.
+
+Provider settings (provider, endpoint, model) are saved to `~/.intellichat/provider-settings.properties` (`%USERPROFILE%\\.intellichat\\` on Windows). API keys are never written to that file.
