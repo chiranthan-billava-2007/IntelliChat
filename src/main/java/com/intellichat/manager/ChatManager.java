@@ -53,7 +53,7 @@ public class ChatManager {
     }
 
     private static AIService createDefaultService() {
-        AIProviderConfig config = AIProviderConfig.fromEnvironment();
+        AIProviderConfig config = AIProviderConfig.resolveStartup();
         if (config.isMock()) {
             LOGGER.info("No external LLM API key detected in environment. Initializing MockAIService.");
             return new MockAIService(config);

@@ -213,7 +213,7 @@ public class LLMApiService implements AIService {
                     AIException.ErrorType.INVALID_RESPONSE,
                     "Received empty or unrecognizable message structure from AI provider.",
                     200,
-                    "Provider response: " + (responseJson.length() > 200 ? responseJson.substring(0, 200) + "..." : responseJson)
+                    "Provider response: " + redact(responseJson.length() > 200 ? responseJson.substring(0, 200) + "..." : responseJson)
             );
         } catch (IOException e) {
             throw new AIException(
@@ -306,12 +306,23 @@ public class LLMApiService implements AIService {
             if (!error.isMissingNode()) {
                 String message = error.path("message").asText();
                 if (!message.isBlank()) {
-                    return message;
+                    return redact(message);
                 }
             }
         } catch (Exception ignored) {
         }
-        return (responseBody.length() > 250) ? responseBody.substring(0, 247) + "..." : responseBody;
+        return redact((responseBody.length() > 250) ? responseBody.substring(0, 247) + "..." : responseBody);
+    }
+
+    /**
+     * Removes the API key from any text that may reach an error message or log, such as an echoed
+     * request or provider error body. Keys must never appear in user-visible output.
+     */
+    String redact(String text) {
+        if (text == null || !config.hasApiKey()) {
+            return text;
+        }
+        return text.replace(config.getApiKey(), "[REDACTED]");
     }
 
     @Override

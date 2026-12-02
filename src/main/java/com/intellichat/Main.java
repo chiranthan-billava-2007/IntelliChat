@@ -60,7 +60,7 @@ public class Main {
      * Prefers Groq or Gemini free-tier endpoints, falling back to MockAIService if no keys are present.
      */
     private static AIService createConfiguredAIService() {
-        AIProviderConfig envConfig = AIProviderConfig.fromEnvironment();
+        AIProviderConfig envConfig = AIProviderConfig.resolveStartup();
         if (envConfig.isMock()) {
             LOGGER.info("No LLM API keys detected in environment. Using MockAIService for offline evaluation.");
             return new MockAIService(envConfig);

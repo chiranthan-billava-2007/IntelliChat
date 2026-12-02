@@ -1,10 +1,13 @@
 package com.intellichat.service;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Encapsulates the configuration parameters for connecting to an AI provider.
- * Supports environment variable resolution, custom endpoints, model selection, and key masking.
+ * Supports environment variable resolution, saved user settings, custom endpoints, model selection, and key masking.
  */
 public class AIProviderConfig {
 
@@ -14,10 +17,27 @@ public class AIProviderConfig {
     public static final int OLLAMA_OUTPUT_TOKEN_LIMIT = 2048;
     public static final double OLLAMA_TEMPERATURE = 0.35;
 
+    /** Google's OpenAI-compatible Gemini endpoint (unchanged). */
+    public static final String GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+    /**
+     * Default Gemini model. gemini-1.5-flash has been retired by Google and returns HTTP 404,
+     * so it must not be used as a default. Users may override it in API Settings.
+     */
+    public static final String GEMINI_DEFAULT_MODEL = "gemini-3.8-flash";
+
+    public static final String GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
+    public static final String GROQ_DEFAULT_MODEL = "llama-3.3-70b-versatile";
+    public static final String OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions";
+    public static final String OPENAI_DEFAULT_MODEL = "gpt-4o-mini";
+    public static final String CUSTOM_DEFAULT_ENDPOINT = "http://localhost:11434/v1/chat/completions";
+    public static final String CUSTOM_DEFAULT_MODEL = "llama3";
+    public static final String MOCK_ENDPOINT = "local://mock-service";
+    public static final String MOCK_DEFAULT_MODEL = "mock-intellichat-v1";
+
     public enum ProviderType {
         MOCK("Mock AI (Offline Demo)", "Offline simulated AI assistant without requiring any API key"),
         GROQ("Groq (Fast / Free-tier)", "High-speed inference API with generous free tier (Llama 3.3)"),
-        GEMINI("Google Gemini", "Google's Gemini 1.5/2.0 Flash models via official OpenAI-compatible endpoint"),
+        GEMINI("Google Gemini", "Google's Gemini Flash models via official OpenAI-compatible endpoint"),
         OPENAI("OpenAI", "Official OpenAI ChatGPT API (e.g. gpt-4o-mini)"),
         OLLAMA("Ollama (Local Qwen)", "Local Qwen model via the Ollama chat API"),
         CUSTOM("Custom / Local Ollama", "Custom OpenAI-compatible HTTP endpoint (e.g. http://localhost:11434/v1)");
@@ -56,6 +76,121 @@ public class AIProviderConfig {
         this.endpointUrl = (endpointUrl != null) ? endpointUrl.trim() : "";
         this.model = (model != null) ? model.trim() : "";
         this.temperature = Math.max(0.0, Math.min(2.0, temperature));
+    }
+
+    /**
+     * Default endpoint URL for a provider, used when the user switches providers in API Settings.
+     */
+    public static String defaultEndpointFor(ProviderType type) {
+        return switch (type) {
+            case MOCK -> MOCK_ENDPOINT;
+            case GROQ -> GROQ_ENDPOINT;
+            case GEMINI -> GEMINI_ENDPOINT;
+            case OPENAI -> OPENAI_ENDPOINT;
+            case OLLAMA -> OLLAMA_DEFAULT_ENDPOINT;
+            case CUSTOM -> CUSTOM_DEFAULT_ENDPOINT;
+        };
+    }
+
+    /**
+     * Default model identifier for a provider, used when the user switches providers in API Settings.
+     */
+    public static String defaultModelFor(ProviderType type) {
+        return switch (type) {
+            case MOCK -> MOCK_DEFAULT_MODEL;
+            case GROQ -> GROQ_DEFAULT_MODEL;
+            case GEMINI -> GEMINI_DEFAULT_MODEL;
+            case OPENAI -> OPENAI_DEFAULT_MODEL;
+            case OLLAMA -> OLLAMA_DEFAULT_MODEL;
+            case CUSTOM -> CUSTOM_DEFAULT_MODEL;
+        };
+    }
+
+    /**
+     * Returns an error message describing why the given endpoint/model cannot be used, or {@code null} if valid.
+     * The mock provider needs neither an endpoint nor a model identifier.
+     */
+    public static String validationError(ProviderType type, String endpoint, String model) {
+        if (type == ProviderType.MOCK) {
+            return null;
+        }
+        if (model == null || model.isBlank()) {
+            return "Please enter a Model Identifier for " + type.getDisplayName() + ".";
+        }
+        if (endpoint == null || endpoint.isBlank()) {
+            return "Please enter an API Endpoint URL.";
+        }
+        try {
+            URI uri = new URI(endpoint.trim());
+            String scheme = uri.getScheme();
+            if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
+                return "The API Endpoint URL must start with http:// or https://.";
+            }
+            if (uri.getHost() == null) {
+                return "The API Endpoint URL does not contain a host name.";
+            }
+        } catch (URISyntaxException e) {
+            return "The API Endpoint URL is malformed: " + e.getMessage();
+        }
+        return null;
+    }
+
+    /**
+     * Resolves the configuration used at application startup. A configuration saved from API Settings
+     * takes precedence; its API key is read from the environment because keys are never written to disk.
+     * If no usable saved configuration exists, the environment is inspected as before.
+     */
+    public static AIProviderConfig resolveStartup() {
+        return resolveStartup(AIProviderSettingsStore.defaultStore(), ApiKeyVault.forCurrentPlatform());
+    }
+
+    /**
+     * Key precedence for a saved provider: environment variable first, then the OS credential store.
+     * A saved non-local provider with no key anywhere is still returned, so the chat reports the missing key
+     * instead of silently switching to another provider.
+     */
+    static AIProviderConfig resolveStartup(AIProviderSettingsStore store, ApiKeyVault vault) {
+        return resolveStartup(store, vault, System::getenv);
+    }
+
+    static AIProviderConfig resolveStartup(AIProviderSettingsStore store, ApiKeyVault vault,
+                                           java.util.function.UnaryOperator<String> env) {
+        Optional<AIProviderConfig> saved = store.load();
+        if (saved.isPresent()) {
+            AIProviderConfig s = saved.get();
+            if (s.isMock() || s.isLocal()) {
+                return s;
+            }
+            String key = environmentApiKeyFor(s.getProviderType(), env);
+            if (key == null) {
+                key = vault.read(s.getProviderType()).orElse(null);
+            }
+            return new AIProviderConfig(s.getProviderType(), key == null ? "" : key,
+                    s.getEndpointUrl(), s.getModel(), s.getTemperature());
+        }
+        return fromEnvironment();
+    }
+
+    /**
+     * Returns the API key from the environment that applies to the given provider, or {@code null} if none is set.
+     * Provider-specific variables are checked first, then INTELLICHAT_API_KEY.
+     */
+    public static String environmentApiKeyFor(ProviderType type) {
+        return environmentApiKeyFor(type, System::getenv);
+    }
+
+    static String environmentApiKeyFor(ProviderType type, java.util.function.UnaryOperator<String> env) {
+        String specific = switch (type) {
+            case GROQ -> env.apply("GROQ_API_KEY");
+            case GEMINI -> env.apply("GEMINI_API_KEY");
+            case OPENAI -> env.apply("OPENAI_API_KEY");
+            default -> null;
+        };
+        if (specific != null && !specific.isBlank()) {
+            return specific.trim();
+        }
+        String general = env.apply("INTELLICHAT_API_KEY");
+        return (general != null && !general.isBlank()) ? general.trim() : null;
     }
 
     /**
@@ -103,58 +238,28 @@ public class AIProviderConfig {
     }
 
     public static AIProviderConfig mock() {
-        return new AIProviderConfig(ProviderType.MOCK, "", "", "mock-intellichat-v1", 0.7);
+        return new AIProviderConfig(ProviderType.MOCK, "", "", MOCK_DEFAULT_MODEL, 0.7);
     }
 
     public static AIProviderConfig groq(String apiKey) {
-        return new AIProviderConfig(
-                ProviderType.GROQ,
-                apiKey,
-                "https://api.groq.com/openai/v1/chat/completions",
-                "llama-3.3-70b-versatile",
-                0.7
-        );
+        return new AIProviderConfig(ProviderType.GROQ, apiKey, GROQ_ENDPOINT, GROQ_DEFAULT_MODEL, 0.7);
     }
 
     public static AIProviderConfig gemini(String apiKey) {
-        return new AIProviderConfig(
-                ProviderType.GEMINI,
-                apiKey,
-                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-                "gemini-1.5-flash",
-                0.7
-        );
+        return new AIProviderConfig(ProviderType.GEMINI, apiKey, GEMINI_ENDPOINT, GEMINI_DEFAULT_MODEL, 0.7);
     }
 
     public static AIProviderConfig openAI(String apiKey) {
-        return new AIProviderConfig(
-                ProviderType.OPENAI,
-                apiKey,
-                "https://api.openai.com/v1/chat/completions",
-                "gpt-4o-mini",
-                0.7
-        );
+        return new AIProviderConfig(ProviderType.OPENAI, apiKey, OPENAI_ENDPOINT, OPENAI_DEFAULT_MODEL, 0.7);
     }
 
     public static AIProviderConfig ollama() {
         String model = System.getenv().getOrDefault("OLLAMA_MODEL", OLLAMA_DEFAULT_MODEL);
-        return new AIProviderConfig(
-                ProviderType.OLLAMA,
-                "",
-                OLLAMA_DEFAULT_ENDPOINT,
-                model,
-                0.7
-        );
+        return new AIProviderConfig(ProviderType.OLLAMA, "", OLLAMA_DEFAULT_ENDPOINT, model, 0.7);
     }
 
     public static AIProviderConfig custom(String apiKey, String endpoint, String model) {
-        return new AIProviderConfig(
-                ProviderType.CUSTOM,
-                apiKey,
-                endpoint,
-                model,
-                0.7
-        );
+        return new AIProviderConfig(ProviderType.CUSTOM, apiKey, endpoint, model, 0.7);
     }
 
     public ProviderType getProviderType() {

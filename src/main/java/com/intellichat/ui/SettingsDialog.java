@@ -3,6 +3,8 @@ package com.intellichat.ui;
 import com.intellichat.manager.ChatManager;
 import com.intellichat.service.AIException;
 import com.intellichat.service.AIProviderConfig;
+import com.intellichat.service.ApiKeyVault;
+import com.intellichat.service.AIProviderSettingsStore;
 import com.intellichat.service.AIService;
 import com.intellichat.service.LLMApiService;
 import com.intellichat.service.MockAIService;
@@ -13,6 +15,9 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
 import javax.swing.border.TitledBorder;
 import java.awt.*;
+import java.io.IOException;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Settings configuration dialog allowing users to configure API keys,
@@ -20,6 +25,8 @@ import java.awt.*;
  * Styled in consistent dark charcoal aesthetic using UITheme.
  */
 public class SettingsDialog extends JDialog {
+
+    private static final Logger LOGGER = Logger.getLogger(SettingsDialog.class.getName());
 
     private final ChatManager chatManager;
     private final JComboBox<AIProviderConfig.ProviderType> providerCombo;
@@ -30,12 +37,21 @@ public class SettingsDialog extends JDialog {
     private final JLabel statusLabel;
     private final JButton testButton;
     private final JButton saveButton;
+    private final JButton saveKeyButton;
+    private final JButton removeKeyButton;
+    private final JLabel keyStatusLabel;
+    private final ApiKeyVault apiKeyVault = ApiKeyVault.forCurrentPlatform();
+
+    /** Provider selected before the last change; used to tell default values from user edits. */
+    private AIProviderConfig.ProviderType lastProvider;
+    /** True while saved/environment values are being pushed into the fields, so listeners do not overwrite them. */
+    private boolean loadingConfig;
 
     public SettingsDialog(JFrame parent, ChatManager chatManager) {
         super(parent, "IntelliChat — AI Provider & API Settings", true);
         this.chatManager = chatManager;
 
-        setSize(580, 500);
+        setSize(580, 620);
         setLocationRelativeTo(parent);
         setResizable(false);
         getContentPane().setBackground(UITheme.BG_WINDOW);
@@ -91,6 +107,19 @@ public class SettingsDialog extends JDialog {
         saveButton = new JButton("Save & Apply");
         UITheme.styleActionButton(saveButton, true);
 
+        saveKeyButton = new JButton("Save Key Securely");
+        UITheme.styleGhostButton(saveKeyButton);
+        saveKeyButton.setFont(UITheme.FONT_SMALL);
+        saveKeyButton.setToolTipText("Stores the key in the system credential store (not in a plaintext file)");
+
+        removeKeyButton = new JButton("Remove Saved Key");
+        UITheme.styleGhostButton(removeKeyButton);
+        removeKeyButton.setFont(UITheme.FONT_SMALL);
+
+        keyStatusLabel = new JLabel(" ");
+        keyStatusLabel.setFont(UITheme.FONT_SMALL);
+        keyStatusLabel.setForeground(UITheme.TEXT_SECONDARY);
+
         initUI();
         loadCurrentConfig();
     }
@@ -130,7 +159,7 @@ public class SettingsDialog extends JDialog {
         keyPanel.setBackground(UITheme.BG_CARD);
         keyPanel.setBorder(new CompoundBorder(createSectionBorder("API Key Configuration"), new EmptyBorder(8, 12, 10, 12)));
 
-        JPanel keyInputs = new JPanel(new GridLayout(2, 1, 4, 6));
+        JPanel keyInputs = new JPanel(new GridLayout(3, 1, 4, 6));
         keyInputs.setOpaque(false);
         keyInputs.add(apiKeyField);
 
@@ -153,6 +182,15 @@ public class SettingsDialog extends JDialog {
         keyTools.add(loadEnvBtn);
 
         keyInputs.add(keyTools);
+
+        JPanel keyStorage = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        keyStorage.setOpaque(false);
+        saveKeyButton.addActionListener(e -> saveKeySecurely());
+        removeKeyButton.addActionListener(e -> removeSavedKey());
+        keyStorage.add(saveKeyButton);
+        keyStorage.add(removeKeyButton);
+        keyStorage.add(keyStatusLabel);
+        keyInputs.add(keyStorage);
         keyPanel.add(keyInputs, BorderLayout.CENTER);
         contentPanel.add(keyPanel);
         contentPanel.add(Box.createVerticalStrut(10));
@@ -203,48 +241,53 @@ public class SettingsDialog extends JDialog {
 
     private void loadCurrentConfig() {
         AIProviderConfig current = chatManager.getAiService().getConfig();
-        providerCombo.setSelectedItem(current.getProviderType());
-        apiKeyField.setText(current.getApiKey());
-        endpointField.setText(current.getEndpointUrl());
-        modelField.setText(current.getModel());
+        setFieldsFrom(current);
         updateFieldsEnabled();
     }
 
+    /**
+     * Pushes a configuration into the form without letting the provider listener overwrite it.
+     */
+    private void setFieldsFrom(AIProviderConfig config) {
+        loadingConfig = true;
+        try {
+            providerCombo.setSelectedItem(config.getProviderType());
+            apiKeyField.setText(config.getApiKey());
+            endpointField.setText(config.getEndpointUrl());
+            modelField.setText(config.getModel());
+        } finally {
+            loadingConfig = false;
+        }
+        lastProvider = config.getProviderType();
+    }
+
+    /**
+     * Called when the user picks a different provider. Endpoint and model are replaced with that
+     * provider's defaults only when they are blank or still hold the previous provider's default,
+     * so values the user typed are never silently discarded.
+     */
     private void onProviderChanged() {
         AIProviderConfig.ProviderType selected = (AIProviderConfig.ProviderType) providerCombo.getSelectedItem();
-        if (selected == null) return;
+        AIProviderConfig.ProviderType previous = lastProvider;
+        lastProvider = selected;
+        if (selected == null || loadingConfig) return;
 
-        switch (selected) {
-            case MOCK -> {
-                apiKeyField.setText("");
-                endpointField.setText("local://mock-service");
-                modelField.setText("mock-intellichat-v1");
-            }
-            case GROQ -> {
-                endpointField.setText("https://api.groq.com/openai/v1/chat/completions");
-                modelField.setText("llama-3.3-70b-versatile");
-            }
-            case GEMINI -> {
-                endpointField.setText("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
-                modelField.setText("gemini-1.5-flash");
-            }
-            case OPENAI -> {
-                endpointField.setText("https://api.openai.com/v1/chat/completions");
-                modelField.setText("gpt-4o-mini");
-            }
-            case OLLAMA -> {
-                apiKeyField.setText("");
-                endpointField.setText(AIProviderConfig.OLLAMA_DEFAULT_ENDPOINT);
-                modelField.setText(AIProviderConfig.OLLAMA_DEFAULT_MODEL);
-            }
-            case CUSTOM -> {
-                if (endpointField.getText().isBlank()) {
-                    endpointField.setText("http://localhost:11434/v1/chat/completions");
-                }
-                if (modelField.getText().isBlank()) {
-                    modelField.setText("llama3");
-                }
-            }
+        String currentEndpoint = endpointField.getText().trim();
+        String currentModel = modelField.getText().trim();
+
+        boolean endpointIsDefault = currentEndpoint.isEmpty()
+                || (previous != null && currentEndpoint.equals(AIProviderConfig.defaultEndpointFor(previous)));
+        boolean modelIsDefault = currentModel.isEmpty()
+                || (previous != null && currentModel.equals(AIProviderConfig.defaultModelFor(previous)));
+
+        if (endpointIsDefault) {
+            endpointField.setText(AIProviderConfig.defaultEndpointFor(selected));
+        }
+        if (modelIsDefault) {
+            modelField.setText(AIProviderConfig.defaultModelFor(selected));
+        }
+        if (selected == AIProviderConfig.ProviderType.MOCK || selected == AIProviderConfig.ProviderType.OLLAMA) {
+            apiKeyField.setText("");
         }
         updateFieldsEnabled();
     }
@@ -258,15 +301,83 @@ public class SettingsDialog extends JDialog {
         endpointField.setEnabled(!isMock);
         modelField.setEnabled(!isMock);
         testButton.setEnabled(!isMock);
+        refreshKeyStatus();
+    }
+
+    /**
+     * Shows whether a key is configured for the selected provider, without ever displaying the key itself.
+     * Environment variables take precedence over the saved key, so that case is reported first.
+     */
+    private void refreshKeyStatus() {
+        AIProviderConfig.ProviderType selected = (AIProviderConfig.ProviderType) providerCombo.getSelectedItem();
+        boolean keyApplies = selected != null && selected != AIProviderConfig.ProviderType.MOCK
+                && selected != AIProviderConfig.ProviderType.OLLAMA;
+        boolean vaultReady = apiKeyVault.isSupported();
+
+        saveKeyButton.setEnabled(keyApplies && vaultReady);
+        removeKeyButton.setEnabled(keyApplies && vaultReady);
+
+        if (!keyApplies) {
+            keyStatusLabel.setText("No API key needed for this provider.");
+            keyStatusLabel.setForeground(UITheme.TEXT_SECONDARY);
+        } else if (AIProviderConfig.environmentApiKeyFor(selected) != null) {
+            keyStatusLabel.setText("✓ Key set by environment variable (takes precedence)");
+            keyStatusLabel.setForeground(UITheme.COLOR_SUCCESS);
+        } else if (!vaultReady) {
+            keyStatusLabel.setText("System keyring unavailable. Use an environment variable.");
+            keyStatusLabel.setForeground(UITheme.COLOR_DANGER);
+        } else if (apiKeyVault.read(selected).isPresent()) {
+            keyStatusLabel.setText("✓ Key saved in system keyring");
+            keyStatusLabel.setForeground(UITheme.COLOR_SUCCESS);
+        } else {
+            keyStatusLabel.setText("No key saved");
+            keyStatusLabel.setForeground(UITheme.TEXT_SECONDARY);
+        }
+    }
+
+    private void saveKeySecurely() {
+        AIProviderConfig.ProviderType type = (AIProviderConfig.ProviderType) providerCombo.getSelectedItem();
+        String key = new String(apiKeyField.getPassword()).trim();
+        if (type == null || key.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Enter an API key in the field first.", "Missing Key", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        try {
+            apiKeyVault.save(type, key);
+            statusLabel.setForeground(UITheme.COLOR_SUCCESS);
+            statusLabel.setText("✓ API key saved to the system credential store.");
+        } catch (IOException ex) {
+            LOGGER.log(Level.WARNING, "Could not save API key to the credential store");
+            statusLabel.setForeground(UITheme.COLOR_DANGER);
+            statusLabel.setText("Could not save key: " + ex.getMessage());
+        }
+        refreshKeyStatus();
+    }
+
+    private void removeSavedKey() {
+        AIProviderConfig.ProviderType type = (AIProviderConfig.ProviderType) providerCombo.getSelectedItem();
+        if (type == null) return;
+        int choice = JOptionPane.showConfirmDialog(this,
+                "Remove the API key saved for " + type.getDisplayName() + " from the system credential store?",
+                "Remove Saved Key", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+        if (choice != JOptionPane.YES_OPTION) return;
+        try {
+            apiKeyVault.delete(type);
+            statusLabel.setForeground(UITheme.COLOR_SUCCESS);
+            statusLabel.setText("Saved key removed.");
+        } catch (IOException ex) {
+            LOGGER.log(Level.WARNING, "Could not remove saved API key");
+            statusLabel.setForeground(UITheme.COLOR_DANGER);
+            statusLabel.setText("Could not remove key: " + ex.getMessage());
+        }
+        refreshKeyStatus();
     }
 
     private void loadFromEnvironment() {
         AIProviderConfig envConfig = AIProviderConfig.fromEnvironment();
         if (!envConfig.isMock()) {
-            providerCombo.setSelectedItem(envConfig.getProviderType());
-            apiKeyField.setText(envConfig.getApiKey());
-            endpointField.setText(envConfig.getEndpointUrl());
-            modelField.setText(envConfig.getModel());
+            setFieldsFrom(envConfig);
+            updateFieldsEnabled();
             statusLabel.setForeground(UITheme.COLOR_SUCCESS);
             statusLabel.setText("✓ Loaded credentials from environment (" + envConfig.getProviderType().getDisplayName() + ")");
         } else {
@@ -285,6 +396,13 @@ public class SettingsDialog extends JDialog {
                 || type == AIProviderConfig.ProviderType.CUSTOM;
         if (type != AIProviderConfig.ProviderType.MOCK && !localProvider && key.isBlank()) {
             JOptionPane.showMessageDialog(this, "Please enter an API key to test.", "Missing Key", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        String validationError = AIProviderConfig.validationError(type, endpoint, model);
+        if (validationError != null) {
+            statusLabel.setForeground(UITheme.COLOR_DANGER);
+            statusLabel.setText(validationError);
+            JOptionPane.showMessageDialog(this, validationError, "Invalid Settings", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
@@ -335,8 +453,25 @@ public class SettingsDialog extends JDialog {
         String endpoint = endpointField.getText().trim();
         String model = modelField.getText().trim();
 
+        String validationError = AIProviderConfig.validationError(type, endpoint, model);
+        if (validationError != null) {
+            statusLabel.setForeground(UITheme.COLOR_DANGER);
+            statusLabel.setText(validationError);
+            JOptionPane.showMessageDialog(this, validationError, "Invalid Settings", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
         AIProviderConfig newConfig = new AIProviderConfig(type, key, endpoint, model, 0.7);
         chatManager.setAIProvider(newConfig);
+
+        try {
+            AIProviderSettingsStore.defaultStore().save(newConfig);
+        } catch (IOException e) {
+            LOGGER.log(Level.WARNING, "Could not save provider settings", e);
+            JOptionPane.showMessageDialog(this,
+                    "Settings were applied for this session, but could not be saved to disk:\n" + e.getMessage(),
+                    "Save Warning", JOptionPane.WARNING_MESSAGE);
+        }
         dispose();
     }
 }
