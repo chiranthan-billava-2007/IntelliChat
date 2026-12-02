@@ -29,6 +29,9 @@ public class AIProviderConfig {
     public static final String GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b";
     public static final String OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions";
     public static final String OPENAI_DEFAULT_MODEL = "gpt-4o-mini";
+    public static final String OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
+    /** A free model on OpenRouter that accepted a test request. Free models can change, so users may override it. */
+    public static final String OPENROUTER_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free";
     public static final String CUSTOM_DEFAULT_ENDPOINT = "http://localhost:11434/v1/chat/completions";
     public static final String CUSTOM_DEFAULT_MODEL = "llama3";
     public static final String MOCK_ENDPOINT = "local://mock-service";
@@ -39,6 +42,7 @@ public class AIProviderConfig {
         GROQ("Groq (Fast / Free-tier)", "High-speed inference API with generous free tier (gpt-oss-120b)"),
         GEMINI("Google Gemini", "Google's Gemini Flash models via official OpenAI-compatible endpoint"),
         OPENAI("OpenAI", "Official OpenAI ChatGPT API (e.g. gpt-4o-mini)"),
+        OPENROUTER("OpenRouter", "One API for many hosted models, including free ones (e.g. nvidia/nemotron-3.5-lightning:free)"),
         OLLAMA("Ollama (Local Qwen)", "Local Qwen model via the Ollama chat API"),
         CUSTOM("Custom / Local Ollama", "Custom OpenAI-compatible HTTP endpoint (e.g. http://localhost:11434/v1)");
 
@@ -87,6 +91,7 @@ public class AIProviderConfig {
             case GROQ -> GROQ_ENDPOINT;
             case GEMINI -> GEMINI_ENDPOINT;
             case OPENAI -> OPENAI_ENDPOINT;
+            case OPENROUTER -> OPENROUTER_ENDPOINT;
             case OLLAMA -> OLLAMA_DEFAULT_ENDPOINT;
             case CUSTOM -> CUSTOM_DEFAULT_ENDPOINT;
         };
@@ -101,6 +106,7 @@ public class AIProviderConfig {
             case GROQ -> GROQ_DEFAULT_MODEL;
             case GEMINI -> GEMINI_DEFAULT_MODEL;
             case OPENAI -> OPENAI_DEFAULT_MODEL;
+            case OPENROUTER -> OPENROUTER_DEFAULT_MODEL;
             case OLLAMA -> OLLAMA_DEFAULT_MODEL;
             case CUSTOM -> CUSTOM_DEFAULT_MODEL;
         };
@@ -184,6 +190,7 @@ public class AIProviderConfig {
             case GROQ -> env.apply("GROQ_API_KEY");
             case GEMINI -> env.apply("GEMINI_API_KEY");
             case OPENAI -> env.apply("OPENAI_API_KEY");
+            case OPENROUTER -> env.apply("OPENROUTER_API_KEY");
             default -> null;
         };
         if (specific != null && !specific.isBlank()) {
@@ -228,6 +235,11 @@ public class AIProviderConfig {
             return openAI(openAiKey);
         }
 
+        String openRouterKey = System.getenv("OPENROUTER_API_KEY");
+        if (openRouterKey != null && !openRouterKey.isBlank()) {
+            return openRouter(openRouterKey);
+        }
+
         String generalKey = System.getenv("INTELLICHAT_API_KEY");
         if (generalKey != null && !generalKey.isBlank()) {
             // General key - default to Groq or Gemini
@@ -251,6 +263,10 @@ public class AIProviderConfig {
 
     public static AIProviderConfig openAI(String apiKey) {
         return new AIProviderConfig(ProviderType.OPENAI, apiKey, OPENAI_ENDPOINT, OPENAI_DEFAULT_MODEL, 0.7);
+    }
+
+    public static AIProviderConfig openRouter(String apiKey) {
+        return new AIProviderConfig(ProviderType.OPENROUTER, apiKey, OPENROUTER_ENDPOINT, OPENROUTER_DEFAULT_MODEL, 0.7);
     }
 
     public static AIProviderConfig ollama() {

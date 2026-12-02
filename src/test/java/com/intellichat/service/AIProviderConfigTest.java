@@ -42,6 +42,16 @@ class AIProviderConfigTest {
     }
 
     @Test
+    void openRouterUsesItsOpenAiCompatibleEndpointAndAFreeDefaultModel() {
+        AIProviderConfig openRouter = AIProviderConfig.openRouter("key");
+        assertEquals("https://openrouter.ai/api/v1/chat/completions", openRouter.getEndpointUrl());
+        assertEquals("nvidia/nemotron-3.5-lightning:free", openRouter.getModel());
+        assertEquals(AIProviderConfig.ProviderType.OPENROUTER, openRouter.getProviderType());
+        assertNull(AIProviderConfig.validationError(AIProviderConfig.ProviderType.OPENROUTER,
+                AIProviderConfig.OPENROUTER_ENDPOINT, "openai/gpt-4o-mini"));
+    }
+
+    @Test
     void mockProviderNeedsNoEndpointOrModel() {
         assertNull(AIProviderConfig.validationError(AIProviderConfig.ProviderType.MOCK, "", ""));
     }

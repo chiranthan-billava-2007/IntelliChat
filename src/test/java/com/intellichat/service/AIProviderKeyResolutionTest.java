@@ -66,6 +66,14 @@ class AIProviderKeyResolutionTest {
     }
 
     @Test
+    void openRouterKeyComesFromItsOwnEnvironmentVariable() {
+        assertEquals("or-test-value", AIProviderConfig.environmentApiKeyFor(AIProviderConfig.ProviderType.OPENROUTER,
+                env(Map.of("OPENROUTER_API_KEY", "or-test-value"))));
+        assertNull(AIProviderConfig.environmentApiKeyFor(AIProviderConfig.ProviderType.OPENROUTER,
+                env(Map.of("GEMINI_API_KEY", "gemini-test-value"))));
+    }
+
+    @Test
     void environmentKeyLookupCoversProviderSpecificThenGeneralVariables() {
         assertEquals("general", AIProviderConfig.environmentApiKeyFor(AIProviderConfig.ProviderType.GEMINI,
                 env(Map.of("INTELLICHAT_API_KEY", "general"))));

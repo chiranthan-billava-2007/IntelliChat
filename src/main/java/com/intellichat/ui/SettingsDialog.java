@@ -177,7 +177,7 @@ public class SettingsDialog extends JDialog {
         JButton loadEnvBtn = new JButton("Load from Environment");
         UITheme.styleGhostButton(loadEnvBtn);
         loadEnvBtn.setFont(UITheme.FONT_SMALL);
-        loadEnvBtn.setToolTipText("Checks GROQ_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, INTELLICHAT_API_KEY");
+        loadEnvBtn.setToolTipText("Checks GROQ_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, INTELLICHAT_API_KEY");
         loadEnvBtn.addActionListener(e -> loadFromEnvironment());
         keyTools.add(loadEnvBtn);
 

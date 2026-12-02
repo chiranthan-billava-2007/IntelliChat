@@ -44,7 +44,7 @@ Saving keys to Windows Credential Manager has not been verified on Windows yet. 
 
 ## AI providers
 
-The application starts with its offline Mock AI provider when no provider credentials are configured. The settings dialog supports Groq, Google Gemini, OpenAI, Ollama, and custom OpenAI-compatible endpoints. API keys can be supplied through the corresponding environment variables (`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `INTELLICHAT_API_KEY`) or entered in the application settings. Do not commit credentials.
+The application starts with its offline Mock AI provider when no provider credentials are configured. The settings dialog supports Groq, Google Gemini, OpenAI, OpenRouter, Ollama, and custom OpenAI-compatible endpoints. API keys can be supplied through the corresponding environment variables (`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, or `INTELLICHAT_API_KEY`) or entered in the application settings. Do not commit credentials.
 
 Ollama uses `http://127.0.0.1:11434/api/chat` and defaults to `qwen3.5:9b`. Set `INTELLICHAT_PROVIDER=ollama` to select it from the environment; `OLLAMA_MODEL` can override the model tag.
 
